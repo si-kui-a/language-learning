@@ -35,6 +35,28 @@ if ($null -eq $sha) { $sha = 'unknown' }
 
 if ($pushExit -eq 0) {
     Add-Content -Path $log -Value "[$ts] OK commit=$sha"
+    # Prune: keep only the newest $keepBackups auto-backup refs, otherwise one
+    # branch per day accumulates forever. Names embed yyyyMMdd-HHmmss, so a
+    # plain name sort is chronological. Prune failure never fails the backup.
+    if ($branch -eq 'main' -or $branch -eq 'master') {
+        $keepBackups = 7
+        $pattern = 'refs/heads/auto-backup/deutsch-weg-*'
+        $refs = @(git ls-remote --heads origin $pattern 2>$null |
+            ForEach-Object { ($_ -split "`t")[1] } |
+            Where-Object { $_ -match '^refs/heads/auto-backup/deutsch-weg-\d{8}-\d{6}$' } |
+            Sort-Object)
+        if ($refs.Count -gt $keepBackups) {
+            $old = $refs[0..($refs.Count - $keepBackups - 1)]
+            $delArgs = $old | ForEach-Object { ":$_" }
+            $delOut = (git push origin @delArgs 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0) {
+                Add-Content -Path $log -Value "[$ts] PRUNED $($old.Count) old auto-backup refs"
+            } else {
+                Add-Content -Path $errLog -Value "[$ts] PRUNE FAIL"
+                Add-Content -Path $errLog -Value $delOut
+            }
+        }
+    }
 } else {
     Add-Content -Path $log -Value "[$ts] FAIL commit=$sha"
     Add-Content -Path $errLog -Value "[$ts] FAIL commit=$sha"
